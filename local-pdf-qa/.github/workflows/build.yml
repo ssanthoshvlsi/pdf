@@ -1,0 +1,102 @@
+name: Build Windows Installer & Ubuntu DEB
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Bundle application with PyInstaller
+        run: |
+          pyinstaller --noconfirm --windowed --name "LocalPDF-QA" --paths src src/main.py
+
+      - name: Compile Windows Installer (.exe) via Inno Setup
+        run: |
+          iscc installer/windows_setup.iss
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalPDF-QA-Windows-Installer
+          path: dist_installer/LocalPDF-QA-Setup-Win64.exe
+
+  build-ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system build & Qt dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-venv python3-dev binutils libxcb-cursor0 libgl1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Bundle application with PyInstaller
+        run: |
+          pyinstaller --noconfirm --windowed --name "local-pdf-qa" --paths src src/main.py
+
+      - name: Build Ubuntu .deb Package
+        run: |
+          PKG_DIR="pkg_deb/local-pdf-qa_1.0.0_amd64"
+          mkdir -p "$PKG_DIR/DEBIAN"
+          mkdir -p "$PKG_DIR/opt/local-pdf-qa"
+          mkdir -p "$PKG_DIR/usr/bin"
+          mkdir -p "$PKG_DIR/usr/share/applications"
+
+          cp -r dist/local-pdf-qa/* "$PKG_DIR/opt/local-pdf-qa/"
+          ln -s /opt/local-pdf-qa/local-pdf-qa "$PKG_DIR/usr/bin/local-pdf-qa"
+
+          cat <<EOF > "$PKG_DIR/DEBIAN/control"
+          Package: local-pdf-qa
+          Version: 1.0.0
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Depends: tesseract-ocr, libxcb-cursor0, libgl1
+          Maintainer: LocalPDF-QA
+          Description: Offline PDF Q&A with Tesseract OCR and Ollama RAG
+          EOF
+
+          cat <<EOF > "$PKG_DIR/usr/share/applications/local-pdf-qa.desktop"
+          [Desktop Entry]
+          Name=LocalPDF-QA
+          Comment=Offline PDF and Research Paper Q&A
+          Exec=/usr/bin/local-pdf-qa
+          Terminal=false
+          Type=Application
+          Categories=Education;Office;
+          EOF
+
+          dpkg-deb --build "$PKG_DIR"
+
+      - name: Upload Ubuntu .deb Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LocalPDF-QA-Ubuntu-DEB
+          path: pkg_deb/local-pdf-qa_1.0.0_amd64.deb
